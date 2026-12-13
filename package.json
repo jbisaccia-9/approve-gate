@@ -8,10 +8,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "test": "vitest run test",
+    "typecheck": "tsc --noEmit && npm run -w inbox typecheck",
     "demo": "tsx src/demo/run.ts",
-    "leakscan": "node scripts/leakscan.mjs"
+    "leakscan": "node scripts/leakscan.mjs",
+    "inbox:dev": "npm run -w inbox dev",
+    "inbox:e2e": "npm run -w inbox e2e"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -22,5 +24,8 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "workspaces": [
+    "inbox"
+  ]
 }
