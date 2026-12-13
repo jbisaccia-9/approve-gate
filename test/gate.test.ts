@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createUpstreamServer, demoPolicy, FakeCrm } from "../src/demo/upstream.js";
-import { wireInMemory } from "../src/wire.js";
+import { createHub, wireInMemory } from "../src/wire.js";
 import type { Caller } from "../src/gate.js";
 
 // Every test drives the real path: agent (MCP client) -> approve-gate (MCP server)
@@ -189,5 +189,56 @@ describe("attacks", () => {
     }).toThrow();
     await t.gate.approve(dana, id, item!.nonce, item!.argsHash);
     expect(t.crm.contacts.find((c) => c.id === "c2")?.tier).toBe("gold");
+  });
+});
+
+describe("inbox views (milestone 2)", () => {
+  // Two people, two agent sessions, one gate: the shape the inbox app runs.
+  async function twoUsers() {
+    const crm = new FakeCrm();
+    const hub = await createHub({ upstreamServer: createUpstreamServer(crm), policy: demoPolicy });
+    const danaAgent = await hub.connectAgent(dana);
+    const raviAgent = await hub.connectAgent(ravi);
+    open.push({ agent: danaAgent, gate: hub.gate, policy: hub.policy, close: hub.close });
+    const send = async (agent: typeof danaAgent, args: Record<string, unknown>) => {
+      const res = await agent.callTool({ name: "email_send", arguments: args });
+      return (JSON.parse((res.content as Array<{ text: string }>)[0]!.text) as { requestId: string }).requestId;
+    };
+    return { crm, gate: hub.gate, danaAgent, raviAgent, send };
+  }
+
+  it("each person's inbox and history hold only their own agent's calls", async () => {
+    const t = await twoUsers();
+    const d = await t.send(t.danaAgent, email);
+    const r = await t.send(t.raviAgent, { ...email, to: "ravi@example.com" });
+    expect(t.gate.inbox(dana).map((i) => i.id)).toEqual([d]);
+    expect(t.gate.inbox(ravi).map((i) => i.id)).toEqual([r]);
+    const [item] = t.gate.inbox(dana);
+    await t.gate.approve(dana, d, item!.nonce, item!.argsHash);
+    expect(t.gate.history(dana).map((h) => [h.id, h.status])).toEqual([[d, "approved"]]);
+    expect(t.gate.history(ravi)).toEqual([]);
+  });
+
+  it("history never carries a nonce, and expiry lands in history", async () => {
+    let now = 5_000_000;
+    const crm = new FakeCrm();
+    const hub = await createHub({ upstreamServer: createUpstreamServer(crm), policy: demoPolicy, gateOptions: { clock: () => now } });
+    const agent = await hub.connectAgent(dana);
+    open.push({ agent, gate: hub.gate, policy: hub.policy, close: hub.close });
+    await agent.callTool({ name: "email_send", arguments: email });
+    const [item] = hub.gate.inbox(dana);
+    now += 901 * 1000;
+    expect(hub.gate.inbox(dana)).toEqual([]);
+    const [h] = hub.gate.history(dana);
+    expect(h?.status).toBe("expired");
+    expect(JSON.stringify(hub.gate.history(dana))).not.toContain(item!.nonce);
+  });
+
+  it("the version counter moves for the owner, not for anyone else", async () => {
+    const t = await twoUsers();
+    const before = { dana: t.gate.version(dana), ravi: t.gate.version(ravi) };
+    await t.send(t.danaAgent, email);
+    expect(t.gate.version(dana)).toBeGreaterThan(before.dana);
+    expect(t.gate.version(ravi)).toBe(before.ravi);
   });
 });

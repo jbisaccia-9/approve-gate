@@ -5,3 +5,7 @@ dist/
 
 # local-only leak patterns (never commit)
 .leak-patterns
+inbox/.next/
+inbox/next-env.d.ts
+inbox/test-results/
+inbox/playwright-report/

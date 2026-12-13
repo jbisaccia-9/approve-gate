@@ -34,6 +34,8 @@ interface Held {
   createdAt: number;
   status: HeldStatus;
   decidedBy?: string;
+  /** When the person pressed, or when the request ran out of time. */
+  decidedAt?: number;
   result?: ToolResult;
 }
 
@@ -46,6 +48,19 @@ export interface InboxItem {
   nonce: string;
   createdAt: number;
   expiresAt: number;
+}
+
+/** A decided request, for the person's history. No nonce: it is spent or dead. */
+export interface HistoryItem {
+  id: string;
+  tool: string;
+  args: Readonly<Args>;
+  argsHash: string;
+  status: Exclude<HeldStatus, "pending">;
+  createdAt: number;
+  decidedAt: number;
+  decidedBy?: string;
+  result?: ToolResult;
 }
 
 export type ModelResponse =
@@ -176,6 +191,37 @@ export class ApprovalGate {
     return items;
   }
 
+  /** Decided calls for one person, newest first. Owner only, like the inbox. */
+  history(person: Caller): HistoryItem[] {
+    const items: HistoryItem[] = [];
+    for (const item of this.held.values()) {
+      this.expireIfDue(item);
+      if (item.user !== person.user || item.status === "pending") continue;
+      items.push({
+        id: item.id,
+        tool: item.tool,
+        args: item.args,
+        argsHash: item.argsHash,
+        status: item.status,
+        createdAt: item.createdAt,
+        decidedAt: item.decidedAt ?? item.createdAt,
+        ...(item.decidedBy ? { decidedBy: item.decidedBy } : {}),
+        ...(item.result ? { result: item.result } : {}),
+      });
+    }
+    return items.sort((a, b) => b.decidedAt - a.decidedAt);
+  }
+
+  /**
+   * A counter that moves whenever anything in this person's inbox or history
+   * could have changed. The inbox polls it instead of the items themselves, so
+   * nonces only ever travel inside a server-rendered page.
+   */
+  version(person: Caller): number {
+    for (const item of this.held.values()) this.expireIfDue(item);
+    return this.audit.filter((e) => e.user === person.user).length;
+  }
+
   /**
    * A person pressed Approve. Runs the stored call exactly once.
    * `argsHash` is the hash the inbox displayed: if it no longer matches, the
@@ -187,6 +233,7 @@ export class ApprovalGate {
     const item = check.item;
     item.status = "approved"; // before the await: a second press can't slip in
     item.decidedBy = person.user;
+    item.decidedAt = this.clock();
     this.log("human", person.user, "approved", { tool: item.tool, requestId });
     item.result = await this.upstream(item.tool, item.args as Args);
     this.log("human", person.user, "executed", { tool: item.tool, requestId });
@@ -198,6 +245,7 @@ export class ApprovalGate {
     if (!check.ok) return check;
     check.item.status = "rejected";
     check.item.decidedBy = person.user;
+    check.item.decidedAt = this.clock();
     this.log("human", person.user, "rejected", { tool: check.item.tool, requestId });
     return { ok: true };
   }
@@ -227,6 +275,7 @@ export class ApprovalGate {
   private expireIfDue(item: Held): void {
     if (item.status === "pending" && this.clock() > item.createdAt + this.policy.ttlSeconds * 1000) {
       item.status = "expired";
+      item.decidedAt = item.createdAt + this.policy.ttlSeconds * 1000;
       this.log("human", item.user, "expired", { tool: item.tool, requestId: item.id });
     }
   }

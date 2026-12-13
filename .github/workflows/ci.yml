@@ -15,3 +15,27 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run demo
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Chromium plus the system libraries it needs on the runner
+      - run: npx playwright install --with-deps chromium
+      # builds the inbox, starts it with dev tools on, runs e2e/inbox.spec.ts
+      - run: npm run inbox:e2e
+        env:
+          CI: "true"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            inbox/playwright-report
+            inbox/test-results
+          retention-days: 7
