@@ -13,7 +13,8 @@
     "demo": "tsx src/demo/run.ts",
     "leakscan": "node scripts/leakscan.mjs",
     "inbox:dev": "npm run -w inbox dev",
-    "inbox:e2e": "npm run -w inbox e2e"
+    "inbox:e2e": "npm run -w inbox e2e",
+    "results": "node scripts/make-results.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
